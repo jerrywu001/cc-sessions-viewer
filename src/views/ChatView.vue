@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, defin
 import type { DirectiveBinding } from 'vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { Agent, Msg, SessionMeta, Block, ChatQuestionRequest, PiTreeNode } from '../types'
-import { agentLabel, sessionCanDelete, sessionCanManageFile, sessionHistoryOnly } from '../agentMeta'
+import { agentLabel, isPiFamily, sessionCanDelete, sessionCanManageFile, sessionHistoryOnly } from '../agentMeta'
 import { renderText, renderTextUncached, displaySessionId, formatTime, formatElapsedSeconds, historicalMessageExecutionMs, isCaveatOnlyMsg, isAskUserQuestionInstructionOnlyMsg, parseSystemEvent, cleanMetaText, metaKindIsPre, parseMetaFields, parseTeammateMessage, parseFileRef } from '../format'
 import type { MetaField } from '../format'
 import { prettifyAndHighlightJson } from '../jsonHighlight'
@@ -429,15 +429,15 @@ function isStructuredFileChangeToolUse(b: Block): boolean {
 // as an always-visible code block so the change is inspectable without opening
 // a generic tool details disclosure.
 function isPiFileMutationToolUse(b: Block): boolean {
-  return props.agent === 'pi' && b.kind === 'tool_use' && !b.isError && isFileMutatingToolName(b.toolName)
+  return isPiFamily(props.agent) && b.kind === 'tool_use' && !b.isError && isFileMutatingToolName(b.toolName)
 }
 
 function isPiTodoToolUse(b: Block): boolean {
-  return props.agent === 'pi' && b.kind === 'tool_use' && b.toolName === 'todo'
+  return isPiFamily(props.agent) && b.kind === 'tool_use' && b.toolName === 'todo'
 }
 
 function piReadArgs(b: Block) {
-  return props.agent === 'pi' && b.kind === 'tool_use' && b.toolName === 'read'
+  return isPiFamily(props.agent) && b.kind === 'tool_use' && b.toolName === 'read'
     ? parsePiReadArgs(b.toolInput ?? '')
     : null
 }
@@ -469,14 +469,14 @@ function isPiSpecialToolUse(b: Block): boolean {
 }
 
 function isPiSpecialToolResult(b: Block): boolean {
-  if (props.agent !== 'pi' || b.kind !== 'tool_result' || !b.toolId) return false
+  if (!isPiFamily(props.agent) || b.kind !== 'tool_result' || !b.toolId) return false
   if (b.piTodoSummary) return true
   const source = toolUseById.value.get(b.toolId)
   return !!source && isPiSpecialToolUse(source)
 }
 
 function piTodoSummaryForResult(b: Block): PiTodoSummary | null {
-  if (props.agent !== 'pi' || b.kind !== 'tool_result') return null
+  if (!isPiFamily(props.agent) || b.kind !== 'tool_result') return null
   return parsePiTodoSummary(b.piTodoSummary)
 }
 
@@ -583,7 +583,7 @@ const toolUseById = computed(() => {
 // the create call's persisted result (`Created #1: ...`) once per transcript.
 const piTodoSubjectById = computed(() => {
   const map = new Map<string, string>()
-  if (props.agent !== 'pi') return map
+  if (!isPiFamily(props.agent)) return map
   for (const message of props.messages) {
     for (const block of message.blocks) {
       if (!isPiTodoToolUse(block)) continue
@@ -670,7 +670,7 @@ function shouldShowAttachedResult(b: Block): boolean {
   if (props.agent === 'kimicode') return false
   // Pi's successful edit/write result only repeats the file change. The
   // structured diff card above is the single source of truth; retain failures.
-  if (props.agent === 'pi' && isFileMutatingToolName(toolUseById.value.get(b.toolId ?? '')?.toolName)) {
+  if (isPiFamily(props.agent) && isFileMutatingToolName(toolUseById.value.get(b.toolId ?? '')?.toolName)) {
     return result.isError
   }
   return result.isError || !isCodexApplyPatchStructured(b)
@@ -1163,7 +1163,7 @@ function metaFieldsOf(text: string): MetaField[] | null {
 }
 
 const stats = computed(() => {
-  if (props.agent === 'pi' && props.piStats) {
+  if (isPiFamily(props.agent) && props.piStats) {
     return { u: props.piStats.user, a: props.piStats.assistant }
   }
   const u = props.messages.filter(
@@ -1676,7 +1676,7 @@ function capturePiPrependAnchor() {
 watch(
   () => props.piLoadingOlder,
   (loading) => {
-    if (loading && props.agent === 'pi' && !pendingPiPrependAnchor) capturePiPrependAnchor()
+    if (loading && isPiFamily(props.agent) && !pendingPiPrependAnchor) capturePiPrependAnchor()
     if (!loading && pendingPiPrependAnchor) {
       const messageCount = pendingPiPrependCount
       nextTick(() => {
@@ -1695,7 +1695,7 @@ function onScroll() {
     updateEdges()
     const scroll = scrollEl.value
     if (
-      props.agent === 'pi' && props.piHasOlder && !props.piLoadingOlder &&
+      isPiFamily(props.agent) && props.piHasOlder && !props.piLoadingOlder &&
       scroll && scroll.scrollTop <= 320
     ) {
       capturePiPrependAnchor()
@@ -2113,7 +2113,7 @@ function navigateMatches(dir: 1 | -1) {
 }
 
 watch(search, (query) => {
-  if (query && props.agent === 'pi' && props.piHasOlder) emit('loadPiAll')
+  if (query && isPiFamily(props.agent) && props.piHasOlder) emit('loadPiAll')
   // 短文本输入会快速变更，debounce 避免每按一键都重写一遍 DOM
   window.clearTimeout(searchDebounce)
   searchDebounce = window.setTimeout(applySearch, 120)
@@ -2261,7 +2261,7 @@ onMounted(() => {
     if (props.liveSession) {
       wasAtBottomBeforeUpdate = true
       pinToBottomFor(600)
-    } else if (props.agent === 'pi' && props.piHasOlder) {
+    } else if (isPiFamily(props.agent) && props.piHasOlder) {
       scrollToBottom()
     }
   })
@@ -2460,7 +2460,7 @@ function toggleLocateMenu(e: Event) {
   moreMenuOpen.value = false
   exportMenuOpen.value = false
   if (locateMenuOpen.value) {
-    if (props.agent === 'pi' && props.piHasOlder) emit('loadPiAll')
+    if (isPiFamily(props.agent) && props.piHasOlder) emit('loadPiAll')
     locateFilter.value = ''
     nextTick(() => locateInputEl.value?.focus())
   }
@@ -2559,7 +2559,7 @@ function onDocClick(e: MouseEvent) {
           :cwd="cwd || session.cwd"
           :disabled="!!liveSession && liveSession.turnState !== 'idle'"
         />
-        <label v-if="agent === 'pi' && piLeafOptions.length > 1" class="pi-branch-picker">
+        <label v-if="isPiFamily(agent) && piLeafOptions.length > 1" class="pi-branch-picker">
           <span class="pi-branch-picker-label">{{ t('chat.pi.branch') }}</span>
           <select
             :value="piLeafId || ''"

@@ -12,18 +12,18 @@
 //!
 //! 各家的实测落点见 `docs/plan/tool-management.md` 的 1.2 / 1.3 两张表。
 
+pub mod bundle;
 pub mod files;
 pub mod hooks;
 pub mod hooks_write;
 pub mod link;
 pub mod mcp;
 pub mod mcp_write;
-pub mod registry;
-pub mod registry_git;
-pub mod bundle;
 pub mod memo;
 pub mod memo_merge;
 pub mod project_files;
+pub mod registry;
+pub mod registry_git;
 pub mod risk;
 pub mod skills;
 pub mod skills_git;
@@ -462,7 +462,7 @@ pub fn tool_surfaces(cwd: Option<String>) -> Vec<ToolSurfaceInfo> {
 
 /// 规范的 agent 名单，与前端 `types.ts` 的 `Agent` 联合类型一一对应。
 pub const AGENTS: &[&str] = &[
-    "claude", "codex", "grok", "agy", "opencode", "kimicode", "pi",
+    "claude", "codex", "grok", "agy", "opencode", "kimicode", "pi", "omp",
 ];
 
 /// agent 名 → 工具面。分支集合与 `agents::source()` 保持一致。
@@ -475,6 +475,7 @@ pub fn surface(agent: &str) -> Result<Box<dyn ToolSurface>, String> {
         "kimicode" | "kimi" => Ok(Box::new(KimiSurface)),
         "opencode" => Ok(Box::new(OpencodeSurface)),
         "pi" => Ok(Box::new(PiSurface)),
+        "omp" => Ok(Box::new(OmpSurface)),
         other => Err(format!("Unknown agent: {other}")),
     }
 }
@@ -1257,6 +1258,26 @@ fn agy_global_memo() -> PathBuf {
         .unwrap_or_else(|| dir.join(AGY_MEMO_NAMES[0]))
 }
 
+/// Pi 家族的 flavour：config 目录名、环境变量前缀随 fork 走。
+///
+/// oh-my-pi 是 pi 的 fork，目录布局逐项同构，只有根名（`.pi` / `.omp`）和环境变量
+/// 前缀不同，所以用一张表描述差异，PiSurface 只写一遍逻辑。
+pub struct PiFlavour {
+    /// config 根目录名，如 `.pi` / `.omp`
+    dir: &'static str,
+    /// agent 目录覆盖变量的前缀：`PI` → `PI_AGENT_DIR`，`OMP` → `OMP_AGENT_DIR`
+    env_prefix: &'static str,
+}
+
+pub const PI_FLAVOUR: PiFlavour = PiFlavour {
+    dir: ".pi",
+    env_prefix: "PI",
+};
+const OMP_FLAVOUR: PiFlavour = PiFlavour {
+    dir: ".omp",
+    env_prefix: "OMP",
+};
+
 /// Pi 的 MCP 由 `npm:pi-mcp-adapter` 提供，是可装可不装的扩展，所以那个能力位要**看
 /// 扩展装没装**，不能因为本机恰好装了就写死。
 ///
@@ -1264,9 +1285,16 @@ fn agy_global_memo() -> PathBuf {
 /// `~/.pi/agent/memory/MEMORY.md` 是它**额外**喂进去的一份，不是 Pi 的约定文件——这两件
 /// 事一度被记成同一件，于是面板把没装扩展的机器整片报成「Pi 没有全局指令」。
 pub struct PiSurface;
+
+impl PiSurface {
+    fn flavour(&self) -> &'static PiFlavour {
+        &PI_FLAVOUR
+    }
+}
+
 impl ToolSurface for PiSurface {
     fn config_home(&self) -> Option<PathBuf> {
-        Some(home().join(".pi"))
+        Some(home().join(self.flavour().dir))
     }
     /// 装了适配器才有 MCP。文件是 `$PI_AGENT_DIR/mcp.json` —— 适配器自己的
     /// `getPiGlobalConfigPath()` 就是 `getAgentPath("mcp.json")`，而且它是六个来源里
@@ -1278,7 +1306,8 @@ impl ToolSurface for PiSurface {
     /// 旁边就有一份正经配置。照旧结论走的话，本机 pi 实际加载的 server 会被整片报成
     /// 「pi 没有 MCP」。
     fn mcp_config_path(&self) -> Option<PathBuf> {
-        pi_has_package("npm:pi-mcp-adapter").then(|| pi_agent_dir().join("mcp.json"))
+        pi_has_package(self.flavour(), "npm:pi-mcp-adapter")
+            .then(|| pi_agent_dir(self.flavour()).join("mcp.json"))
     }
     /// 六档，原样抄自适配器 `config.ts:450-530` 的 `getConfigSources()`，**顺序即合并
     /// 顺序，后面的覆盖前面的**（同文件 `mergeConfigs` 依次叠加，冲突报告里
@@ -1296,80 +1325,25 @@ impl ToolSurface for PiSurface {
     /// 注意 `<cwd>` 是**当前目录本身**，不是 git root：适配器用的是
     /// `resolve(cwd, ".mcp.json")`，没有往上找。
     fn mcp_sources(&self, cwd: Option<&Path>) -> Vec<McpSource> {
-        if self.mcp_config_path().is_none() {
-            return Vec::new();
-        }
-        let json = |path: PathBuf, scope, origin, writable, precedence| {
-            mcp_source(path, scope, origin, McpFormat::JsonServers, writable, precedence)
-        };
-        let mut out = Vec::new();
-        if let Some(cwd) = cwd {
-            out.push(json(
-                cwd.join(".pi").join("mcp.json"),
-                ConfigScope::Project,
-                ConfigOrigin::Own,
-                false,
-                600,
-            ));
-            out.push(json(
-                cwd.join(".mcp.json"),
-                ConfigScope::Project,
-                ConfigOrigin::Shared,
-                false,
-                500,
-            ));
-        }
-        out.push(json(
-            pi_agent_dir().join("mcp.json"),
-            ConfigScope::User,
-            ConfigOrigin::Own,
-            true,
-            400,
-        ));
-        out.push(json(
-            home().join(".agents").join("mcp").join("mcp.json"),
-            ConfigScope::User,
-            ConfigOrigin::Shared,
-            false,
-            300,
-        ));
-        out.push(json(
-            home().join(".agents").join("mcp.json"),
-            ConfigScope::User,
-            ConfigOrigin::Shared,
-            false,
-            200,
-        ));
-        out.push(json(
-            home().join(".config").join("mcp").join("mcp.json"),
-            ConfigScope::User,
-            ConfigOrigin::Shared,
-            false,
-            100,
-        ));
-        out
+        pi_mcp_sources(self.flavour(), cwd)
     }
     /// 全局指令是 pi **内建**的，不看扩展：`loadProjectContextFiles()` 无条件先从
     /// `agentDir` 读一份（0.85.1 bundle `chunk-JVUZSMYM.js`），候选名和项目级那套一样，
     /// 见 [`pi_global_memo`]。
     fn memo_path(&self) -> Option<PathBuf> {
-        Some(pi_global_memo())
+        Some(pi_global_memo(self.flavour()))
     }
     /// `npm:pi-memory` 会把 `~/.pi/agent/memory/MEMORY.md` 也喂进上下文。它不是约定文件
     /// （约定文件是上面那份 `AGENTS.md`），但装了扩展的机器上确实有人读——不报出来的话，
     /// 面板显示的「生效内容」比 pi 实际读到的少一份。
     fn memo_extra_sources(&self) -> Vec<PathBuf> {
-        if pi_has_package("npm:pi-memory") {
-            vec![pi_agent_dir().join("memory").join("MEMORY.md")]
-        } else {
-            Vec::new()
-        }
+        pi_memo_extra_sources(self.flavour())
     }
     /// skills 是 pi **原生**的，不像 MCP / 全局指令那样要装扩展 —— 它的加载器把
     /// `<agentDir>/skills` 和 `<cwd>/.pi/skills` 写成了默认档（`includeDefaults`），不看
     /// 任何 `packages` 声明。所以这里无条件给路径。
     fn skills_dir(&self) -> Option<PathBuf> {
-        Some(pi_agent_dir().join("skills"))
+        Some(pi_agent_dir(self.flavour()).join("skills"))
     }
     /// 依据是 pi 0.85.1 的 bundle：默认档是 `<agentDir>/skills`（source `user`）和
     /// `<cwd>/.pi/skills`（source `project`）；此外还单独加了一档 source `agents` 的
@@ -1378,42 +1352,146 @@ impl ToolSurface for PiSurface {
     ///
     /// **`~/.agents/skills` 那一档是漏不得的**：本机 18 个 skill 全在那儿，pi 读得到。
     fn skills_sources(&self, cwd: Option<&Path>) -> Vec<SkillSource> {
-        let mut out = Vec::new();
-        if let Some(cwd) = cwd {
-            out.push(skill_source(
-                cwd.join(".pi").join("skills"),
-                ConfigScope::Project,
-                ConfigOrigin::Own,
-            ));
-            for dir in cwd_to_repo_root(cwd) {
-                out.push(skill_source(
-                    dir.join(".agents").join("skills"),
-                    ConfigScope::Project,
-                    ConfigOrigin::Shared,
-                ));
-            }
-        }
+        pi_skills_sources(self.flavour(), cwd)
+    }
+}
+
+/// oh-my-pi：pi 的 fork，MCP / skills / 全局指令布局同构，只是 config 根是 `~/.omp`、
+/// 覆盖变量是 `OMP_*`。项目级路径（`<cwd>/.omp`）未逐一验证，所以项目档只保留
+/// `<dir>/.agents/skills` 这一层共享来源。
+pub struct OmpSurface;
+
+impl OmpSurface {
+    fn flavour(&self) -> &'static PiFlavour {
+        &OMP_FLAVOUR
+    }
+}
+
+impl ToolSurface for OmpSurface {
+    fn config_home(&self) -> Option<PathBuf> {
+        Some(home().join(self.flavour().dir))
+    }
+    fn mcp_config_path(&self) -> Option<PathBuf> {
+        pi_has_package(self.flavour(), "npm:pi-mcp-adapter")
+            .then(|| pi_agent_dir(self.flavour()).join("mcp.json"))
+    }
+    fn mcp_sources(&self, cwd: Option<&Path>) -> Vec<McpSource> {
+        pi_mcp_sources(self.flavour(), cwd)
+    }
+    fn memo_path(&self) -> Option<PathBuf> {
+        Some(pi_global_memo(self.flavour()))
+    }
+    fn memo_extra_sources(&self) -> Vec<PathBuf> {
+        pi_memo_extra_sources(self.flavour())
+    }
+    fn skills_dir(&self) -> Option<PathBuf> {
+        Some(pi_agent_dir(self.flavour()).join("skills"))
+    }
+    fn skills_sources(&self, cwd: Option<&Path>) -> Vec<SkillSource> {
+        pi_skills_sources(self.flavour(), cwd)
+    }
+}
+
+fn pi_mcp_sources(flavour: &PiFlavour, cwd: Option<&Path>) -> Vec<McpSource> {
+    if !pi_has_package(flavour, "npm:pi-mcp-adapter") {
+        return Vec::new();
+    }
+    let json = |path: PathBuf, scope, origin, writable, precedence| {
+        mcp_source(
+            path,
+            scope,
+            origin,
+            McpFormat::JsonServers,
+            writable,
+            precedence,
+        )
+    };
+    let mut out = Vec::new();
+    if let Some(cwd) = cwd {
+        out.push(json(
+            cwd.join(flavour.dir).join("mcp.json"),
+            ConfigScope::Project,
+            ConfigOrigin::Own,
+            false,
+            600,
+        ));
+    }
+    out.push(json(
+        pi_agent_dir(flavour).join("mcp.json"),
+        ConfigScope::User,
+        ConfigOrigin::Own,
+        true,
+        500,
+    ));
+    out.push(json(
+        home().join(".agents").join("mcp").join("mcp.json"),
+        ConfigScope::User,
+        ConfigOrigin::Shared,
+        false,
+        300,
+    ));
+    out.push(json(
+        home().join(".agents").join("mcp.json"),
+        ConfigScope::User,
+        ConfigOrigin::Shared,
+        false,
+        200,
+    ));
+    out.push(json(
+        home().join(".config").join("mcp").join("mcp.json"),
+        ConfigScope::User,
+        ConfigOrigin::Shared,
+        false,
+        100,
+    ));
+    out
+}
+
+fn pi_memo_extra_sources(flavour: &PiFlavour) -> Vec<PathBuf> {
+    if pi_has_package(flavour, "npm:pi-memory") {
+        vec![pi_agent_dir(flavour).join("memory").join("MEMORY.md")]
+    } else {
+        Vec::new()
+    }
+}
+
+fn pi_skills_sources(flavour: &PiFlavour, cwd: Option<&Path>) -> Vec<SkillSource> {
+    let mut out = Vec::new();
+    if let Some(cwd) = cwd {
         out.push(skill_source(
-            pi_agent_dir().join("skills"),
-            ConfigScope::User,
+            cwd.join(flavour.dir).join("skills"),
+            ConfigScope::Project,
             ConfigOrigin::Own,
         ));
-        out.push(skill_source(
-            home().join(".agents").join("skills"),
-            ConfigScope::User,
-            ConfigOrigin::Shared,
-        ));
-        out
+        for dir in cwd_to_repo_root(cwd) {
+            out.push(skill_source(
+                dir.join(".agents").join("skills"),
+                ConfigScope::Project,
+                ConfigOrigin::Shared,
+            ));
+        }
     }
+    out.push(skill_source(
+        pi_agent_dir(flavour).join("skills"),
+        ConfigScope::User,
+        ConfigOrigin::Own,
+    ));
+    out.push(skill_source(
+        home().join(".agents").join("skills"),
+        ConfigScope::User,
+        ConfigOrigin::Shared,
+    ));
+    out
 }
 
 /// pi 的 agent 目录。`getAgentDir()` 的原话是 `$PI_AGENT_DIR` 优先，否则
 /// `~/<CONFIG_DIR_NAME>/agent`，而 `CONFIG_DIR_NAME` 默认 `.pi`。
-fn pi_agent_dir() -> PathBuf {
-    std::env::var_os("PI_AGENT_DIR")
+fn pi_agent_dir(flavour: &PiFlavour) -> PathBuf {
+    let var = format!("{}_AGENT_DIR", flavour.env_prefix);
+    std::env::var_os(var)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".pi").join("agent"))
+        .unwrap_or_else(|| home().join(flavour.dir).join("agent"))
 }
 
 /// Pi 读全局指令时认的文件名，**顺序即优先级**，取第一个存在的。原样抄自 0.85.1
@@ -1433,8 +1511,8 @@ const PI_MEMO_NAMES: &[&str] = &[
 /// 一个都不存在时报 `AGENTS.md` —— 面板拿这个路径当「新建」的落点，而 `AGENTS.md` 是
 /// 这五个名字里唯一该由我们写出来的那个（`.override.` 是用来盖掉别的，大写那两个是
 /// 兼容老写法）。
-fn pi_global_memo() -> PathBuf {
-    let dir = pi_agent_dir();
+fn pi_global_memo(flavour: &PiFlavour) -> PathBuf {
+    let dir = pi_agent_dir(flavour);
     PI_MEMO_NAMES
         .iter()
         .map(|name| dir.join(name))
@@ -1443,8 +1521,8 @@ fn pi_global_memo() -> PathBuf {
 }
 
 /// Pi 的扩展装在 `~/.pi/agent/settings.json` 的 `packages` 数组里。
-fn pi_has_package(name: &str) -> bool {
-    let path = home().join(".pi").join("agent").join("settings.json");
+fn pi_has_package(flavour: &PiFlavour, name: &str) -> bool {
+    let path = pi_agent_dir(flavour).join("settings.json");
     let Ok(raw) = std::fs::read(path) else {
         return false;
     };
@@ -1615,7 +1693,13 @@ mod tests {
             ("agy", true, true, true, true),
             // Pi 只有 MCP 那格跟着本机装没装扩展走 —— 写死的话，换一台没装
             // `pi-mcp-adapter` 的机器这条就会红。skills 和全局指令都是内建的。
-            ("pi", pi_has_package("npm:pi-mcp-adapter"), true, false, true),
+            (
+                "pi",
+                pi_has_package(&PI_FLAVOUR, "npm:pi-mcp-adapter"),
+                true,
+                false,
+                true,
+            ),
         ];
         for (agent, mcp, skills, hooks, memo) in expect {
             let caps = surface(agent).unwrap().capabilities();
@@ -1693,7 +1777,11 @@ mod tests {
             .iter()
             .find(|s| s.scope == ConfigScope::Project)
             .expect("codex 少了项目级 MCP 来源");
-        assert!(project.path.ends_with(".codex/config.toml"), "{}", project.path);
+        assert!(
+            project.path.ends_with(".codex/config.toml"),
+            "{}",
+            project.path
+        );
         assert_eq!(project.format, McpFormat::TomlServers);
         // 「Overridden by project config」—— 同名时项目那份赢。
         let user = sources
@@ -1719,7 +1807,11 @@ mod tests {
             assert!(writable.len() <= 1, "{agent} 有多个可写的 MCP 来源");
             for s in writable {
                 assert_eq!(s.scope, ConfigScope::User, "{agent} 的可写来源不是 user 级");
-                assert_eq!(s.origin, ConfigOrigin::Own, "{agent} 的可写来源不是自有格式");
+                assert_eq!(
+                    s.origin,
+                    ConfigOrigin::Own,
+                    "{agent} 的可写来源不是自有格式"
+                );
             }
         }
     }
@@ -2191,14 +2283,20 @@ mod tests {
         let s = surface("pi").unwrap();
         assert!(s.capabilities().global_memo);
         let own = s.memo_path().expect("pi 的全局指令是内建的");
-        assert!(own.starts_with(pi_agent_dir()), "{own:?} 不在 agent 目录下");
+        assert!(
+            own.starts_with(pi_agent_dir(&PI_FLAVOUR)),
+            "{own:?} 不在 agent 目录下"
+        );
         assert!(
             PI_MEMO_NAMES.contains(&own.file_name().unwrap().to_str().unwrap()),
             "{own:?} 不是 pi 认的候选名"
         );
         // 扩展只往上加一份，加不加都不影响约定文件那份。
         let extra = s.memo_extra_sources();
-        assert_eq!(extra.len(), usize::from(pi_has_package("npm:pi-memory")));
+        assert_eq!(
+            extra.len(),
+            usize::from(pi_has_package(&PI_FLAVOUR, "npm:pi-memory"))
+        );
         assert!(extra
             .iter()
             .all(|p| p.ends_with("memory/MEMORY.md") && p != &own));

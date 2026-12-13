@@ -988,6 +988,7 @@ export default {
   'stats.scope.agy': 'agy',
   'stats.scope.opencode': 'opencode',
   'stats.scope.pi': 'Pi',
+  'stats.scope.omp': 'Oh My Pi',
   'stats.range.label': '时段',
   'stats.range.today': '今天',
   'stats.range.days7': '近 7 天',

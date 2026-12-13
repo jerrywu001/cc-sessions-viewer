@@ -401,6 +401,7 @@ export type TurnHookStatus = {
   grok: TurnHookAgentStatus
   kimicode: TurnHookAgentStatus
   pi: TurnHookAgentStatus
+  omp: TurnHookAgentStatus
 }
 
 export const installTurnHooks = () => invoke<TurnHookInstallResult>('install_turn_hooks')

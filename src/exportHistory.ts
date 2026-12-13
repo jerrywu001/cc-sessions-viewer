@@ -19,6 +19,7 @@ const VALID_AGENTS: ReadonlySet<Agent> = new Set([
   'grok',
   'kimicode',
   'pi',
+  'omp',
 ])
 
 export interface ExportRecord {

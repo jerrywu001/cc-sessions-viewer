@@ -121,6 +121,21 @@ export const AGENT_META: Record<Agent, AgentMeta> = {
       pricing: true,
     },
   },
+  // oh-my-pi 是 pi 的 fork：会话格式与能力完全同构，只是数据根在 ~/.omp、二进制叫 omp。
+  omp: {
+    label: 'Oh My Pi',
+    shortLabel: 'OMP',
+    cliName: 'omp',
+    capabilities: {
+      history: true,
+      terminal: true,
+      guiChat: false,
+      worktree: true,
+      hooks: true,
+      stats: true,
+      pricing: true,
+    },
+  },
 }
 
 /** Native Codex still needs its rollout, even when display items survived in
@@ -138,6 +153,11 @@ export function sessionCanManageFile(agent: Agent, path: string): boolean {
 export function sessionCanDelete(agent: Agent, path: string): boolean {
   if (!path) return false
   return agent !== 'codex' || sessionHistoryOnly(agent, path) || /\.jsonl(?:\.zst)?$/.test(path)
+}
+
+/** oh-my-pi 复用 pi 的整套会话渲染/分页/分支逻辑：它是 pi 的 fork，JSONL 同构。 */
+export function isPiFamily(agent: Agent): boolean {
+  return agent === 'pi' || agent === 'omp'
 }
 
 export function agentLabel(agent: Agent, long = false): string {

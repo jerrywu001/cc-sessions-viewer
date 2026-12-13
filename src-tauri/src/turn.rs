@@ -63,6 +63,11 @@ pub struct TurnHookInstallResult {
     pub kimi_config_path: String,
     pub pi_extension_path: String,
     pub pi_settings_path: String,
+    /// `omp` 是 Pi 的 fork，扩展装法相同但落在 `~/.omp/agent`。
+    #[serde(default)]
+    pub omp_extension_path: String,
+    #[serde(default)]
+    pub omp_settings_path: String,
 }
 
 #[derive(Serialize)]
@@ -101,6 +106,7 @@ pub struct TurnHookStatus {
     pub grok: TurnHookAgentStatus,
     pub kimicode: TurnHookAgentStatus,
     pub pi: TurnHookAgentStatus,
+    pub omp: TurnHookAgentStatus,
 }
 
 const CLAUDE_TURN_HOOKS: [(&str, &str, Option<&str>); 5] = [
@@ -339,7 +345,7 @@ pub fn emit_turn_signal(app: &AppHandle, mut payload: TerminalTurnPayload) -> Re
     }
     if !matches!(
         payload.agent.as_str(),
-        "claude" | "codex" | "agy" | "grok" | "kimicode" | "pi"
+        "claude" | "codex" | "agy" | "grok" | "kimicode" | "pi" | "omp"
     ) {
         return Err("Unknown agent".to_string());
     }
@@ -630,7 +636,10 @@ pub fn install_turn_hooks() -> Result<TurnHookInstallResult, String> {
     let grok_config_path = crate::agents::grok::config_path();
     install_grok_turn_hooks(&grok_config_path, &script_path, &signal_path)?;
     install_kimi_turn_hooks(&kimi_config_path, &script_path, &signal_path)?;
-    let (pi_extension_path, pi_settings_path) = install_pi_turn_extension(&signal_path)?;
+    let (pi_extension_path, pi_settings_path) =
+        install_pi_turn_extension(crate::agents::pi::PI, &signal_path)?;
+    let (omp_extension_path, omp_settings_path) =
+        install_pi_turn_extension(crate::agents::pi::OMP, &signal_path)?;
 
     Ok(TurnHookInstallResult {
         claude_settings_path: settings_path.to_string_lossy().to_string(),
@@ -640,6 +649,8 @@ pub fn install_turn_hooks() -> Result<TurnHookInstallResult, String> {
         kimi_config_path: kimi_config_path.to_string_lossy().to_string(),
         pi_extension_path: pi_extension_path.to_string_lossy().to_string(),
         pi_settings_path: pi_settings_path.to_string_lossy().to_string(),
+        omp_extension_path: omp_extension_path.to_string_lossy().to_string(),
+        omp_settings_path: omp_settings_path.to_string_lossy().to_string(),
     })
 }
 
@@ -704,7 +715,9 @@ pub fn uninstall_turn_hooks() -> Result<TurnHookInstallResult, String> {
     uninstall_grok_turn_hooks(&grok_config_path, &script_path, &legacy_script_path)?;
     let kimi_config_path = crate::agents::kimi::config_path();
     uninstall_kimi_turn_hooks(&kimi_config_path, &script_path, &legacy_script_path)?;
-    let (pi_extension_path, pi_settings_path) = uninstall_pi_turn_extension()?;
+    let (pi_extension_path, pi_settings_path) = uninstall_pi_turn_extension(crate::agents::pi::PI)?;
+    let (omp_extension_path, omp_settings_path) =
+        uninstall_pi_turn_extension(crate::agents::pi::OMP)?;
 
     // 配置都清干净了，最后才动脚本。
     let _ = fs::remove_file(&script_path);
@@ -718,6 +731,8 @@ pub fn uninstall_turn_hooks() -> Result<TurnHookInstallResult, String> {
         kimi_config_path: kimi_config_path.to_string_lossy().to_string(),
         pi_extension_path: pi_extension_path.to_string_lossy().to_string(),
         pi_settings_path: pi_settings_path.to_string_lossy().to_string(),
+        omp_extension_path: omp_extension_path.to_string_lossy().to_string(),
+        omp_settings_path: omp_settings_path.to_string_lossy().to_string(),
     })
 }
 
@@ -817,18 +832,17 @@ fn strip_kimi_turn_hooks(doc: &mut Document, script_path: &Path, legacy_script_p
 }
 
 /// Pi 是「settings 里登记一条 + 一个独立的扩展文件」，两边都要撤。
-fn uninstall_pi_turn_extension() -> Result<(PathBuf, PathBuf), String> {
+fn uninstall_pi_turn_extension(
+    f: crate::agents::pi::PiFlavour,
+) -> Result<(PathBuf, PathBuf), String> {
     let _guard = pi_config_lock().lock().map_err(|error| error.to_string())?;
-    let extension_path = crate::agents::pi::pi_status_extension_path();
-    let settings_path = crate::agents::pi::pi_settings_path();
+    let extension_path = crate::agents::pi::status_extension_path(f);
+    let settings_path = crate::agents::pi::settings_path(f);
     if settings_path.exists() {
         let settings_before = crate::util::file_revision(&settings_path)?;
         let mut settings = read_json_object(&settings_path, "Pi settings.json")?;
         let expected = extension_path.to_string_lossy().to_string();
-        if let Some(list) = settings
-            .get_mut("extensions")
-            .and_then(Value::as_array_mut)
-        {
+        if let Some(list) = settings.get_mut("extensions").and_then(Value::as_array_mut) {
             list.retain(|value| value.as_str() != Some(expected.as_str()));
             if list.is_empty() {
                 if let Some(root) = settings.as_object_mut() {
@@ -943,7 +957,8 @@ pub fn turn_hook_status() -> Result<TurnHookStatus, String> {
     let kimi_hooks = collect_kimi_hooks(&kimi_config, &script_path, &legacy_script_path);
     let kimicode = hook_agent_status(kimi_path, kimi_events, kimi_hooks);
 
-    let pi = pi_turn_hook_status(&signal_path)?;
+    let pi = pi_turn_hook_status(crate::agents::pi::PI, &signal_path)?;
+    let omp = pi_turn_hook_status(crate::agents::pi::OMP, &signal_path)?;
 
     Ok(TurnHookStatus {
         enabled: claude.installed
@@ -958,6 +973,7 @@ pub fn turn_hook_status() -> Result<TurnHookStatus, String> {
         grok,
         kimicode,
         pi,
+        omp,
     })
 }
 
@@ -974,9 +990,10 @@ fn turn_hook_config_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
     ))
 }
 
-fn pi_extension_source(signal_path: &Path) -> String {
+fn pi_extension_source(agent: &str, signal_path: &Path) -> String {
     let signal = serde_json::to_string(&signal_path.to_string_lossy().to_string())
         .unwrap_or_else(|_| "\"\"".to_string());
+    let agent = serde_json::to_string(agent).unwrap_or_else(|_| "\"pi\"".to_string());
     format!(
         r#"// cc-sessions-viewer-turn-status
 import type {{ ExtensionAPI }} from "@earendil-works/pi-coding-agent";
@@ -993,7 +1010,7 @@ function emit(state: "started" | "completed" | "failed", ctx: any) {{
     if (!sessionFile) return;
     const absoluteSessionFile = path.resolve(sessionFile);
     const payload = {{
-      agent: "pi",
+      agent: {agent},
       path: absoluteSessionFile,
       sessionId: ctx?.sessionManager?.getSessionId?.(),
       cwd: ctx?.cwd,
@@ -1071,14 +1088,17 @@ fn merge_pi_extension_settings(settings: &mut Value, extension_path: &Path) -> R
     Ok(())
 }
 
-fn install_pi_turn_extension(signal_path: &Path) -> Result<(PathBuf, PathBuf), String> {
+fn install_pi_turn_extension(
+    f: crate::agents::pi::PiFlavour,
+    signal_path: &Path,
+) -> Result<(PathBuf, PathBuf), String> {
     let _guard = pi_config_lock().lock().map_err(|error| error.to_string())?;
-    let extension_path = crate::agents::pi::pi_status_extension_path();
-    let settings_path = crate::agents::pi::pi_settings_path();
+    let extension_path = crate::agents::pi::status_extension_path(f);
+    let settings_path = crate::agents::pi::settings_path(f);
     let settings_before = crate::util::file_revision(&settings_path)?;
     let mut settings = read_json_object(&settings_path, "Pi settings.json")?;
     let extension_before = crate::util::file_revision(&extension_path)?;
-    let extension_source = pi_extension_source(signal_path);
+    let extension_source = pi_extension_source(f.agent(), signal_path);
     crate::util::atomic_write_file(
         &extension_path,
         extension_source.as_bytes(),
@@ -1100,9 +1120,12 @@ fn install_pi_turn_extension(signal_path: &Path) -> Result<(PathBuf, PathBuf), S
     Ok((extension_path, settings_path))
 }
 
-fn pi_turn_hook_status(signal_path: &Path) -> Result<TurnHookAgentStatus, String> {
-    let extension_path = crate::agents::pi::pi_status_extension_path();
-    let settings_path = crate::agents::pi::pi_settings_path();
+fn pi_turn_hook_status(
+    f: crate::agents::pi::PiFlavour,
+    signal_path: &Path,
+) -> Result<TurnHookAgentStatus, String> {
+    let extension_path = crate::agents::pi::status_extension_path(f);
+    let settings_path = crate::agents::pi::settings_path(f);
     let extension_raw = fs::read_to_string(&extension_path).unwrap_or_default();
     let settings = read_json_object(&settings_path, "Pi settings.json")?;
     let installed = pi_extension_matches(&extension_raw, &extension_path, signal_path)
@@ -2644,7 +2667,7 @@ timeout = 2
     #[test]
     fn pi_extension_source_has_safe_lifecycle_relay() {
         let signal = Path::new("/tmp/cc-sessions-viewer/turn-signals.jsonl");
-        let source = pi_extension_source(signal);
+        let source = pi_extension_source("pi", signal);
         assert!(source.contains("cc-sessions-viewer-turn-status"));
         assert!(source.contains("before_agent_start"));
         assert!(source.contains("agent_start"));

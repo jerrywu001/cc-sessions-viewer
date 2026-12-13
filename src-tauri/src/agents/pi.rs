@@ -3,6 +3,10 @@
 //! Pi stores append-only JSONL below a configurable session root. This module
 //! intentionally reads only the non-sensitive session records: it never opens
 //! Pi auth, model, trust, or credential files.
+//!
+//! Oh My Pi (`omp`) is a Pi fork with the same session JSONL; only its data root
+//! differs (`~/.omp/agent` instead of `~/.pi/agent`, and `OMP_CODING_AGENT_*`
+//! environment overrides). Both agents share one parser through `PiFlavour`.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -30,6 +34,40 @@ use crate::util::{
 };
 
 pub struct PiSource;
+pub struct OmpSource;
+
+/// On-disk flavour of the Pi session format. `agent` is the frontend agent id
+/// (`pi` / `omp`); `dir_name` is the CLI's home directory (`.pi` / `.omp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PiFlavour {
+    agent: &'static str,
+    dir_name: &'static str,
+}
+
+pub const PI: PiFlavour = PiFlavour {
+    agent: "pi",
+    dir_name: ".pi",
+};
+pub const OMP: PiFlavour = PiFlavour {
+    agent: "omp",
+    dir_name: ".omp",
+};
+
+impl PiFlavour {
+    /// Frontend agent id, and the CLI binary name.
+    pub fn agent(self) -> &'static str {
+        self.agent
+    }
+}
+
+/// Frontend agent id → Pi on-disk flavour, for shared `pi`/`omp` code paths.
+pub fn flavour_of(agent: &str) -> Option<PiFlavour> {
+    match agent {
+        "pi" => Some(PI),
+        "omp" => Some(OMP),
+        _ => None,
+    }
+}
 
 const SETTINGS_FILE: &str = "settings.json";
 // Pi sessions are append-only and can grow into hundreds of MiB. Keep
@@ -99,30 +137,45 @@ fn expand_path(value: &Path, base: &Path) -> PathBuf {
     }
 }
 
-fn resolve_pi_agent_dir(configured: Option<PathBuf>, default_home: &Path, cwd: &Path) -> PathBuf {
+fn resolve_agent_dir(
+    configured: Option<PathBuf>,
+    default_home: &Path,
+    cwd: &Path,
+    dir_name: &str,
+) -> PathBuf {
     configured
         .map(|path| expand_path(&path, cwd))
-        .unwrap_or_else(|| default_home.join(".pi").join("agent"))
+        .unwrap_or_else(|| default_home.join(dir_name).join("agent"))
 }
 
-/// Pi's agent data root. A relative environment value is resolved from cwd so
+/// The flavour's own environment overrides; omp does not read Pi's.
+fn env_dir(f: PiFlavour, pi_name: &str, omp_name: &str) -> Option<PathBuf> {
+    nonempty_env(if f == OMP { omp_name } else { pi_name })
+}
+
+/// The agent data root. A relative environment value is resolved from cwd so
 /// it behaves like an explicit command-line path, rather than escaping home.
-pub fn pi_agent_dir() -> PathBuf {
+pub fn agent_dir(f: PiFlavour) -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    resolve_pi_agent_dir(nonempty_env("PI_CODING_AGENT_DIR"), &home(), &cwd)
+    resolve_agent_dir(
+        env_dir(f, "PI_CODING_AGENT_DIR", "OMP_CODING_AGENT_DIR"),
+        &home(),
+        &cwd,
+        f.dir_name,
+    )
 }
 
-/// Global Pi settings file used for app-managed extensions. This helper only
+/// Global settings file used for app-managed extensions. This helper only
 /// returns the path; callers must treat the file as untrusted JSON and never
 /// read credential-bearing sibling files.
-pub fn pi_settings_path() -> PathBuf {
-    pi_agent_dir().join(SETTINGS_FILE)
+pub fn settings_path(f: PiFlavour) -> PathBuf {
+    agent_dir(f).join(SETTINGS_FILE)
 }
 
 /// Absolute path of the Sessions Viewer lifecycle extension installed into
-/// Pi's global extension directory.
-pub fn pi_status_extension_path() -> PathBuf {
-    pi_agent_dir()
+/// the agent's global extension directory.
+pub fn status_extension_path(f: PiFlavour) -> PathBuf {
+    agent_dir(f)
         .join("extensions")
         .join("cc-sessions-viewer-turn-status.ts")
 }
@@ -141,13 +194,17 @@ fn configured_session_dir(agent_dir: &Path) -> Option<PathBuf> {
 
 /// Persistent session-root precedence documented by Pi. One-shot `--session-dir`
 /// overrides are deliberately not discoverable because Pi does not index them.
-pub fn pi_session_root() -> PathBuf {
-    let agent_dir = pi_agent_dir();
+pub fn session_root(f: PiFlavour) -> PathBuf {
+    let dir = agent_dir(f);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     resolve_pi_session_root(
-        nonempty_env("PI_CODING_AGENT_SESSION_DIR"),
-        configured_session_dir(&agent_dir),
-        &agent_dir,
+        env_dir(
+            f,
+            "PI_CODING_AGENT_SESSION_DIR",
+            "OMP_CODING_AGENT_SESSION_DIR",
+        ),
+        configured_session_dir(&dir),
+        &dir,
         &cwd,
     )
 }
@@ -243,23 +300,53 @@ fn parse_header_value(value: &Value) -> Option<PiHeader> {
 }
 
 fn parse_header_bytes(bytes: &[u8]) -> Option<PiHeader> {
-    let line = bytes.split(|byte| *byte == b'\n').next()?;
-    if line.len() as u64 > MAX_HEADER_BYTES {
-        return None;
+    let mut offset = 0usize;
+    for _ in 0..HEADER_MAX_LEADING_LINES {
+        if offset as u64 > MAX_HEADER_BYTES {
+            return None;
+        }
+        let rest = &bytes[offset.min(bytes.len())..];
+        let end = rest.iter().position(|byte| *byte == b'\n');
+        let line = match end {
+            Some(end) => &rest[..end],
+            None => rest,
+        };
+        offset += rest.len().min(end.map_or(rest.len(), |end| end + 1));
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let value: Value = serde_json::from_slice(line).ok()?;
+        match value.get("type").and_then(Value::as_str) {
+            Some("session") => return parse_header_value(&value),
+            Some("title" | "custom") => continue,
+            _ => return None,
+        }
     }
-    let line = line.strip_suffix(b"\r").unwrap_or(line);
-    let value: Value = serde_json::from_slice(line).ok()?;
-    parse_header_value(&value)
+    None
 }
+
+/// 头部行留白：oh-my-pi 会在 `session` 行之前写一条 `title` 行，pi 则不写。
+/// 只在这段前缀（`custom`）里找 `session` 行，搜不到就是坏文件——别把整份会话
+/// 当成头部去扫。
+const HEADER_MAX_LEADING_LINES: usize = 8;
 
 fn parse_header(path: &Path) -> Option<PiHeader> {
     let file = fs::File::open(path).ok()?;
     use std::io::{BufRead, BufReader, Read};
     let mut reader = BufReader::new(file).take(MAX_HEADER_BYTES);
-    let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
-    let value: Value = serde_json::from_str(line.trim()).ok()?;
-    parse_header_value(&value)
+    for _ in 0..HEADER_MAX_LEADING_LINES {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            return None;
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("session") => return parse_header_value(&value),
+            Some("title" | "custom") => continue,
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn scan_sessions(root: &Path) -> Vec<PiSessionRecord> {
@@ -2012,15 +2099,18 @@ fn session_meta(record: &PiSessionRecord) -> SessionMeta {
     }
 }
 
-fn pi_chat_slash_commands(cwd: &str) -> Vec<crate::types::SlashCommand> {
+fn chat_slash_commands(f: PiFlavour, cwd: &str) -> Vec<crate::types::SlashCommand> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let project = Path::new(cwd);
-    let project_skill_dirs = [project.join(".pi/skills"), project.join(".agents/skills")];
+    let project_skill_dirs = [
+        project.join(f.dir_name).join("skills"),
+        project.join(".agents/skills"),
+    ];
     for dir in project_skill_dirs {
         super::claude::scan_skills_dir(&dir, "project", None, None, &mut out, &mut seen);
     }
-    let user_skill_dirs = [pi_agent_dir().join("skills"), home().join(".agents/skills")];
+    let user_skill_dirs = [agent_dir(f).join("skills"), home().join(".agents/skills")];
     for dir in user_skill_dirs {
         super::claude::scan_skills_dir(&dir, "user", None, None, &mut out, &mut seen);
     }
@@ -2331,32 +2421,20 @@ fn recover_page_clipboard_images(
     Ok(())
 }
 
-impl SessionSource for PiSource {
+/// `omp` shares the entire Pi parser; only the on-disk flavour differs. The two
+/// methods that resolve the session root inline (and self-delegate, so a
+/// forwarding call would silently read Pi's root) are spelled out here.
+impl SessionSource for OmpSource {
+    fn pi_flavour(&self) -> PiFlavour {
+        OMP
+    }
+
     fn name(&self) -> &'static str {
-        "pi"
+        OMP.agent
     }
 
     fn list_projects(&self, _: bool, _: bool) -> Result<Vec<ProjectInfo>, String> {
-        let mut projects = HashMap::new();
-        for record in scan_sessions(&pi_session_root()) {
-            let project = projects
-                .entry(record.header.cwd.clone())
-                .or_insert_with(|| ProjectInfo {
-                    dir_name: record.header.cwd.clone(),
-                    display_path: record.header.cwd.clone(),
-                    session_count: 0,
-                    last_modified: 0,
-                    exists: Path::new(&record.header.cwd).is_dir(),
-                    bookmarked: false,
-                    parent_dir_name: None,
-                    worktree_name: None,
-                });
-            project.session_count += 1;
-            project.last_modified = project.last_modified.max(record.modified);
-        }
-        let mut projects: Vec<_> = projects.into_values().collect();
-        projects.sort_by_key(|project| std::cmp::Reverse(project.last_modified));
-        Ok(projects)
+        projects_from_root(&session_root(OMP))
     }
 
     fn list_sessions(
@@ -2367,19 +2445,137 @@ impl SessionSource for PiSource {
         _: bool,
         _: bool,
     ) -> Result<SessionPage, String> {
-        let mut records: Vec<_> = scan_sessions(&pi_session_root())
-            .into_iter()
-            .filter(|record| record.header.cwd == project_key)
-            .collect();
-        records.sort_by_key(|record| std::cmp::Reverse(record.modified));
-        let total = records.len();
-        let sessions = records
-            .iter()
-            .skip(offset)
-            .take(limit)
-            .map(session_meta)
-            .collect();
-        Ok(SessionPage { total, sessions })
+        sessions_from_root(&session_root(OMP), project_key, offset, limit)
+    }
+
+    fn read_session(&self, path: &str) -> Result<Vec<Msg>, String> {
+        PiSource.read_session(path)
+    }
+
+    fn read_session_at(&self, path: &str, leaf_id: Option<&str>) -> Result<Vec<Msg>, String> {
+        PiSource.read_session_at(path, leaf_id)
+    }
+
+    fn last_prompt(&self, path: &str) -> Result<Option<String>, String> {
+        PiSource.last_prompt(path)
+    }
+
+    fn session_tree(&self, path: &str) -> Result<Vec<PiTreeNode>, String> {
+        PiSource.session_tree(path)
+    }
+
+    fn rename_session(&self, path: &Path, name: &str) -> Result<(), String> {
+        PiSource.rename_session(path, name)
+    }
+
+    fn trash_title(&self, path: &Path) -> String {
+        PiSource.trash_title(path)
+    }
+
+    fn resume_command(&self, _: &str, path: &str) -> AgentCommand {
+        AgentCommand::new(OMP.agent).arg("--session").arg(path)
+    }
+
+    fn new_session_command(&self) -> AgentCommand {
+        AgentCommand::new(OMP.agent)
+    }
+
+    fn chat_slash_commands(&self, cwd: &str) -> Vec<crate::types::SlashCommand> {
+        chat_slash_commands(OMP, cwd)
+    }
+
+    fn image_src(&self, value: &Value) -> Option<String> {
+        PiSource.image_src(value)
+    }
+
+    fn metadata_fingerprint(&self, path: &str) -> Option<String> {
+        PiSource.metadata_fingerprint(path)
+    }
+
+    fn usage_summary(&self, path: &str) -> Result<UsageSummary, String> {
+        PiSource.usage_summary(path)
+    }
+
+    fn read_turns(&self, path: &str) -> Result<Vec<Turn>, String> {
+        PiSource.read_turns(path)
+    }
+
+    fn validate_session_path(&self, path: &Path) -> Result<(), String> {
+        validate_pi_session_path(path, OMP)
+    }
+
+    fn validate_restore_target(
+        &self,
+        entry_path: &Path,
+        root_path: &Path,
+        kind: super::SessionStorageKind,
+    ) -> Result<(), String> {
+        PiSource.validate_restore_target(entry_path, root_path, kind)
+    }
+}
+
+fn projects_from_root(root: &Path) -> Result<Vec<ProjectInfo>, String> {
+    let mut projects = HashMap::new();
+    for record in scan_sessions(root) {
+        let project = projects
+            .entry(record.header.cwd.clone())
+            .or_insert_with(|| ProjectInfo {
+                dir_name: record.header.cwd.clone(),
+                display_path: record.header.cwd.clone(),
+                session_count: 0,
+                last_modified: 0,
+                exists: Path::new(&record.header.cwd).is_dir(),
+                bookmarked: false,
+                parent_dir_name: None,
+                worktree_name: None,
+            });
+        project.session_count += 1;
+        project.last_modified = project.last_modified.max(record.modified);
+    }
+    let mut projects: Vec<_> = projects.into_values().collect();
+    projects.sort_by_key(|project| std::cmp::Reverse(project.last_modified));
+    Ok(projects)
+}
+
+fn sessions_from_root(
+    root: &Path,
+    project_key: &str,
+    offset: usize,
+    limit: usize,
+) -> Result<SessionPage, String> {
+    let mut records: Vec<_> = scan_sessions(root)
+        .into_iter()
+        .filter(|record| record.header.cwd == project_key)
+        .collect();
+    records.sort_by_key(|record| std::cmp::Reverse(record.modified));
+    let total = records.len();
+    let sessions = records
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(session_meta)
+        .collect();
+    Ok(SessionPage { total, sessions })
+}
+
+impl SessionSource for PiSource {
+    fn name(&self) -> &'static str {
+        PI.agent
+    }
+
+    fn list_projects(&self, _: bool, _: bool) -> Result<Vec<ProjectInfo>, String> {
+        projects_from_root(&session_root(self.pi_flavour()))
+    }
+
+    fn list_sessions(
+        &self,
+        project_key: &str,
+        offset: usize,
+        limit: usize,
+        _: bool,
+        _: bool,
+    ) -> Result<SessionPage, String> {
+        sessions_from_root(&session_root(self.pi_flavour()), project_key, offset, limit)
     }
 
     fn read_session(&self, path: &str) -> Result<Vec<Msg>, String> {
@@ -2441,7 +2637,7 @@ impl SessionSource for PiSource {
     }
     fn rename_session(&self, path: &Path, name: &str) -> Result<(), String> {
         let name = validate_rename_name(name)?;
-        validate_pi_session_path(path)?;
+        validate_pi_session_path(path, self.pi_flavour())?;
         let before = file_revision(path)?;
         let bytes = stable_bytes(path)?;
         let parsed = parse_entries(&bytes)?;
@@ -2472,13 +2668,15 @@ impl SessionSource for PiSource {
             .unwrap_or_else(|| "Pi session".to_string())
     }
     fn resume_command(&self, _: &str, path: &str) -> AgentCommand {
-        AgentCommand::new("pi").arg("--session").arg(path)
+        AgentCommand::new(self.pi_flavour().agent)
+            .arg("--session")
+            .arg(path)
     }
     fn new_session_command(&self) -> AgentCommand {
-        AgentCommand::new("pi")
+        AgentCommand::new(self.pi_flavour().agent)
     }
     fn chat_slash_commands(&self, cwd: &str) -> Vec<crate::types::SlashCommand> {
-        pi_chat_slash_commands(cwd)
+        chat_slash_commands(self.pi_flavour(), cwd)
     }
     fn image_src(&self, _: &Value) -> Option<String> {
         None
@@ -2494,7 +2692,7 @@ impl SessionSource for PiSource {
         Ok(read_turns_from_bytes(&stable_bytes(path)?))
     }
     fn validate_session_path(&self, path: &Path) -> Result<(), String> {
-        validate_pi_session_path(path)
+        validate_pi_session_path(path, self.pi_flavour())
     }
     fn validate_restore_target(
         &self,
@@ -2510,7 +2708,7 @@ impl SessionSource for PiSource {
         {
             return Err("Pi restore target must be an absolute .jsonl path".into());
         }
-        let root = regular_dir(&pi_session_root())
+        let root = regular_dir(&session_root(self.pi_flavour()))
             .ok_or_else(|| "Pi session root does not exist".to_string())?;
         let parent = entry_path
             .parent()
@@ -2541,7 +2739,7 @@ fn unique_entry_id(ids: &HashMap<String, usize>) -> String {
     unreachable!()
 }
 
-fn validate_pi_session_path(path: &Path) -> Result<(), String> {
+fn validate_pi_session_path(path: &Path, f: PiFlavour) -> Result<(), String> {
     let metadata =
         fs::symlink_metadata(path).map_err(|_| "Pi session file does not exist".to_string())?;
     if !metadata.is_file()
@@ -2550,7 +2748,7 @@ fn validate_pi_session_path(path: &Path) -> Result<(), String> {
     {
         return Err("Pi session path must be a regular .jsonl file".into());
     }
-    let root = regular_dir(&pi_session_root())
+    let root = regular_dir(&session_root(f))
         .ok_or_else(|| "Pi session root does not exist".to_string())?;
     let canonical = path
         .canonicalize()
@@ -2566,8 +2764,8 @@ fn validate_pi_session_path(path: &Path) -> Result<(), String> {
 
 /// Terminal launch guard: Pi must run from the cwd recorded in its session
 /// header. This prevents resuming a path under a different project directory.
-pub fn validate_terminal_cwd(path: &Path, cwd: &Path) -> Result<(), String> {
-    validate_pi_session_path(path)?;
+pub fn validate_terminal_cwd(path: &Path, cwd: &Path, f: PiFlavour) -> Result<(), String> {
+    validate_pi_session_path(path, f)?;
     let header = parse_header(
         &path
             .canonicalize()
@@ -2612,6 +2810,94 @@ mod tests {
 
     fn header(version: u64, id: &str, cwd: &str) -> Value {
         serde_json::json!({"type":"session","version":version,"id":id,"timestamp":"2026-08-22T00:00:00.000Z","cwd":cwd})
+    }
+
+    #[test]
+    fn omp_reads_the_same_jsonl_shape_as_pi() {
+        let root = temp_root("omp");
+        let path = write_session(
+            &root,
+            "encoded/session.jsonl",
+            &[
+                header(3, "omp-session", "/tmp/project"),
+                serde_json::json!({"type":"message","id":"u","message":{"role":"user","content":"hello omp"}}),
+                serde_json::json!({"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":"hi"}}),
+            ],
+        );
+        let record = scan_sessions(&root).pop().unwrap();
+        let meta = session_meta(&record);
+        assert_eq!(meta.message_count, 2);
+        assert_eq!(
+            OmpSource.read_turns(path.to_str().unwrap()).unwrap().len(),
+            1
+        );
+    }
+
+    #[test]
+    fn omp_title_preamble_line_does_not_hide_the_session_header() {
+        // oh-my-pi 会在 `session` 行前先写一条 `title` 行；pi 不写。头部解析必须跳过
+        // 这条前缀，否则整棵 omp 会话树会被静默扫成 0 个项目。
+        let root = temp_root("omp-title");
+        let path = write_session(
+            &root,
+            "encoded/session.jsonl",
+            &[
+                serde_json::json!({"type":"title","v":1,"title":"","updatedAt":"2026-08-22T00:00:00.000Z","pad":""}),
+                header(3, "omp-titled", "/tmp/project"),
+                serde_json::json!({"type":"message","id":"u","message":{"role":"user","content":"hello"}}),
+                serde_json::json!({"type":"message","id":"a","parentId":"u","timestamp":"2026-08-22T00:00:01.000Z","message":{"role":"assistant","content":"hi","model":"pi-test"}}),
+            ],
+        );
+        let header = parse_header(&path).unwrap();
+        assert_eq!(header.id, "omp-titled");
+        let record = scan_sessions(&root).pop().unwrap();
+        assert_eq!(session_meta(&record).title, "hello");
+        let turns = read_turns_from_bytes(&stable_bytes(&path).unwrap());
+        assert_eq!(
+            turns.first().map(|turn| turn.session_id.as_str()),
+            Some("omp-titled")
+        );
+        assert_eq!(
+            turns.first().map(|turn| turn.project_path.as_str()),
+            Some("/tmp/project")
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn omp_uses_its_own_session_root_and_environment_overrides() {
+        let root = temp_root("omp-root");
+        write_session(
+            &root,
+            "a.jsonl",
+            &[
+                header(3, "omp-session", "/tmp/project"),
+                serde_json::json!({"type":"message","id":"u","message":{"role":"user","content":"hello"}}),
+            ],
+        );
+        let previous = std::env::var_os("OMP_CODING_AGENT_SESSION_DIR");
+        std::env::set_var("OMP_CODING_AGENT_SESSION_DIR", &root);
+        let projects = OmpSource.list_projects(false, false).unwrap();
+        match previous {
+            Some(value) => std::env::set_var("OMP_CODING_AGENT_SESSION_DIR", value),
+            None => std::env::remove_var("OMP_CODING_AGENT_SESSION_DIR"),
+        }
+        let _ = fs::remove_dir_all(&root);
+        assert!(projects
+            .iter()
+            .any(|project| project.display_path == "/tmp/project"));
+    }
+
+    #[test]
+    fn omp_resume_launches_the_omp_binary() {
+        let command = OmpSource.resume_command("ignored", "/tmp/session.jsonl");
+        assert_eq!(command.program(), "omp");
+        assert_eq!(command.args(), &["--session", "/tmp/session.jsonl"]);
+        assert_eq!(OmpSource.new_session_command().program(), "omp");
+        assert_eq!(PiSource.resume_command("ignored", "x").program(), "pi");
+        assert_eq!(flavour_of("omp"), Some(OMP));
+        assert_eq!(flavour_of("pi"), Some(PI));
+        assert_eq!(flavour_of("claude"), None);
     }
 
     #[test]
@@ -2879,7 +3165,7 @@ Use tmux-bridge for pane control.
             "---\nname: git-push\ndescription: Pull, commit and push changes.\n---\n\n# Git Push\n",
         )
         .unwrap();
-        let commands = pi_chat_slash_commands(root.to_str().unwrap());
+        let commands = chat_slash_commands(PI, root.to_str().unwrap());
         let command = commands.iter().find(|command| command.name == "git-push");
         assert!(command.is_some(), "git-push skill was not discovered");
         let command = command.unwrap();
@@ -2924,12 +3210,16 @@ Use tmux-bridge for pane control.
         let cwd = PathBuf::from("/work/current");
         let agent = PathBuf::from("/work/agent");
         assert_eq!(
-            resolve_pi_agent_dir(Some(PathBuf::from("agent-data")), &home, &cwd),
+            resolve_agent_dir(Some(PathBuf::from("agent-data")), &home, &cwd, ".pi"),
             cwd.join("agent-data")
         );
         assert_eq!(
-            resolve_pi_agent_dir(None, &home, &cwd),
+            resolve_agent_dir(None, &home, &cwd, ".pi"),
             home.join(".pi/agent")
+        );
+        assert_eq!(
+            resolve_agent_dir(None, &home, &cwd, ".omp"),
+            home.join(".omp/agent")
         );
         assert_eq!(
             resolve_pi_session_root(

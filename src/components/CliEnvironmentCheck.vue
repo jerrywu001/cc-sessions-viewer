@@ -28,6 +28,7 @@ const cliLabels: Record<string, string> = {
   grok: 'Grok Build CLI',
   kimi: 'Kimi Code',
   pi: 'Pi',
+  omp: 'Oh My Pi',
 }
 
 const cliUrls: Record<string, string> = {
@@ -38,6 +39,7 @@ const cliUrls: Record<string, string> = {
   grok: 'https://docs.x.ai/docs/grok-cli',
   kimi: 'https://www.kimi.com/code/en',
   pi: 'https://github.com/badlogic/pi-mono',
+  omp: 'https://github.com/can1357/oh-my-pi',
 }
 
 const pmLabels: Record<string, string> = {

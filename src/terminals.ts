@@ -28,6 +28,7 @@ import '@xterm/xterm/css/xterm.css'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { Agent, SessionMeta } from './types'
 import { backgroundImagePath, theme, launchArgs, useReclaude } from './settings'
+import { isPiFamily } from './agentMeta'
 import { t } from './i18n'
 import { humanizeTerminalSessionError } from './sessionError'
 import { panes, focusPane, ensureLayout, activeUiId } from './panes'
@@ -129,7 +130,7 @@ export function terminalPtyColumns(
   platform = navigator.platform,
 ): number {
   if (!/Win/i.test(platform)) return cols
-  if (agent === 'pi') return Math.max(20, cols - 2)
+  if (isPiFamily(agent)) return Math.max(20, cols - 2)
   if (agent === 'kimicode') return Math.max(20, cols - 1)
   return cols
 }
@@ -404,7 +405,7 @@ export interface SavedView {
 
 function normalizeStoredAgent(agent: unknown): Agent | null {
   if (agent === 'kimi') return 'kimicode'
-  return agent === 'claude' || agent === 'codex' || agent === 'agy' || agent === 'opencode' || agent === 'grok' || agent === 'kimicode' || agent === 'pi'
+  return agent === 'claude' || agent === 'codex' || agent === 'agy' || agent === 'opencode' || agent === 'grok' || agent === 'kimicode' || agent === 'pi' || agent === 'omp'
     ? agent
     : null
 }

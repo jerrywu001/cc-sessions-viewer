@@ -304,6 +304,11 @@ pub trait SessionSource: Send + Sync {
     /// agent 标识，跟前端 `Agent` 联合类型保持一致（"claude" / "codex" / ...）。
     fn name(&self) -> &'static str;
 
+    /// Pi 格式的磁盘风味（`pi` / `omp`）。共享一份实现的源回退到默认。
+    fn pi_flavour(&self) -> pi::PiFlavour {
+        pi::PI
+    }
+
     /// 列出该 agent 下的所有项目（已折叠到磁盘 / cwd 的逻辑各自负责）。
     fn list_projects(
         &self,
@@ -1046,7 +1051,7 @@ fn classify_hit(
         }
         // Pi 的用户正文可能只存在于放弃分支；扫描所有 terminal lineage，
         // 不复用默认 lineage 的全局文本缓存。
-        if src.name() == "pi" {
+        if matches!(src.name(), "pi" | "omp") {
             let hit = find_pi_text_hit(src, &session.path, q, cancel)?;
             match_msg_index = Some(hit.hit.msg_index);
             match_msg_uuid = hit.hit.msg_uuid;
@@ -1286,6 +1291,7 @@ pub fn source(agent: &str) -> Result<Box<dyn SessionSource>, String> {
         "kimicode" | "kimi" => Ok(Box::new(kimi::KimiSource)),
         "opencode" => Ok(Box::new(opencode::OpencodeSource)),
         "pi" => Ok(Box::new(pi::PiSource)),
+        "omp" => Ok(Box::new(pi::OmpSource)),
         other => Err(format!("Unknown agent: {other}")),
     }
 }

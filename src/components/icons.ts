@@ -102,6 +102,7 @@ import IconScopeUserRaw from '~icons/lucide/user'
 import IconScopeProjectRaw from '~icons/lucide/folder-code'
 import IconExitPaneRaw from '~icons/lucide/log-out'
 import piLogo from '../assets/pi.svg'
+import ompLogo from '../assets/omp.svg'
 
 export const IconPinUp = IconPinUpRaw
 export const IconPinDown = IconPinDownRaw
@@ -458,6 +459,24 @@ export const IconOpencode = IconOpencodeRaw
 export const IconGrok = IconGrokRaw
 export const IconKimi = IconKimiRaw
 export const IconPi = IconPiRaw
+/** oh-my-pi 的品牌标是紫→蓝渐变的双竖线 π。渐变本身有色，
+ * 深色主题下同样可见，所以不套 pi 那套 invert 规则。 */
+const IconOmpRaw = defineComponent({
+  name: 'IconOmp',
+  setup() {
+    return () =>
+      h('img', {
+        src: ompLogo,
+        width: 16,
+        height: 16,
+        alt: 'Oh My Pi',
+        'aria-hidden': 'true',
+        class: 'iconify omp-logo',
+        style: 'vertical-align: middle',
+      })
+  },
+})
+export const IconOmp = IconOmpRaw
 
 /**
  * Global dictionary of agent → brand-mark icon component. Use as
@@ -473,6 +492,7 @@ export const agentIcons: Record<Agent, Component> = {
   grok: IconGrokRaw,
   kimicode: IconKimiRaw,
   pi: IconPiRaw,
+  omp: IconOmpRaw,
 }
 
 // ---- 文件附件按扩展名分型的图标 ----

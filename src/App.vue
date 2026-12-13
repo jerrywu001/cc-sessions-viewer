@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, onUnmounted, watch, nextTick, provide, defineAsyncComponent } from 'vue'
 import type { Agent, ProjectInfo, SessionMeta, TrashItem, Msg, UsageSummary } from './types'
-import { agentLabel, agentSupports, sessionCanDelete, sessionCanManageFile, sessionHistoryOnly } from './agentMeta'
+import { agentLabel, agentSupports, isPiFamily, sessionCanDelete, sessionCanManageFile, sessionHistoryOnly } from './agentMeta'
 import * as api from './api'
 import { shortName } from './format'
 import { getProjectSearchShortcutTarget, isProjectEditorShortcut } from './projectEditor'
@@ -888,7 +888,7 @@ async function confirmCreateWorktree() {
 // app 创建的 worktree 是 Claude / Codex / Grok Build / Kimi Code / Pi 共享的物理目录。各 agent 都按 cwd
 // 归属会话，删 worktree、统计会话数时必须一起覆盖，避免留下无法访问的会话目录。
 // 这不接管 Grok 自己的 worktree registry。
-const WORKTREE_AGENTS: Agent[] = ['claude', 'codex', 'grok', 'kimicode', 'pi']
+const WORKTREE_AGENTS: Agent[] = ['claude', 'codex', 'grok', 'kimicode', 'pi', 'omp']
 
 const normPath = (s: string) => s.replace(/\\/g, '/').replace(/\/+$/, '')
 
@@ -1890,7 +1890,7 @@ async function syncTuiTitlesNow() {
  */
 async function syncPiSessionListNow(force = false) {
   if (
-    agent.value !== 'pi' ||
+    !isPiFamily(agent.value) ||
     !activeDir.value ||
     !appVisible() ||
     showTrash.value ||
@@ -1912,7 +1912,7 @@ async function syncPiSessionListNow(force = false) {
   const scope = sessionScope()
   try {
     const page = await api.listSessions(
-      'pi',
+      agent.value,
       activeDir.value,
       0,
       Math.max(PAGE_SIZE, sessions.value.length),
@@ -2082,7 +2082,7 @@ async function openChat(s: SessionMeta, requestedPiLeaf?: string) {
     try {
       // loadSessionTab 已经挂过 watcher 了；这里是幂等重入，只为兜住「加载期间用户
       // 又切走再切回」的时序。带上条数，后端不会再解析一遍。
-      const knownCount = openAgent === 'pi' ? tab.piMessageCount : tab.msgs.length
+      const knownCount = isPiFamily(openAgent) ? tab.piMessageCount : tab.msgs.length
       await api.watchSession(openAgent, s.path, knownCount)
       const ageMs = Date.now() - (s.modified ?? 0)
       if (ageMs >= 0 && ageMs < LIVE_FRESH_MS) {
@@ -2158,7 +2158,7 @@ async function loadSessionTab(
   requestedLeaf?: string | null,
   startWatcher = true,
 ) {
-  if (sourceAgent === 'pi') {
+  if (isPiFamily(sourceAgent)) {
     try {
       const page = await api.readPiSessionPage(path, {
         leafId: requestedLeaf ?? undefined,
@@ -2196,7 +2196,7 @@ async function loadSessionTab(
   // 刚读完盘，这里有该分支的完整消息数（Pi 页面只装载最近一段）—— 把准确基准交给
   // watcher，避免把尚未分页装入的历史误判成新消息。只给当前正在看的 tab 挂：后端同一时刻只追一个会话。
   if (startWatcher && tab.uiId === activeViewTabId.value && !tab.trashAgent && !tab.importedAgent) {
-    const knownCount = sourceAgent === 'pi' ? tab.piMessageCount : tab.msgs.length
+    const knownCount = isPiFamily(sourceAgent) ? tab.piMessageCount : tab.msgs.length
     api.watchSession(sourceAgent, path, knownCount).catch(() => {})
   }
 }
@@ -2236,7 +2236,7 @@ function syncSessionTabResidency() {
 
 async function switchPiLeaf(leafId: string) {
   const tab = activeViewTab.value
-  if (!tab || tab.type !== 'session' || tab.agent !== 'pi' || !tab.session || !leafId) return
+  if (!tab || tab.type !== 'session' || !isPiFamily(tab.agent) || !tab.session || !leafId) return
   if (tab.piLeafId === leafId) return
   tab.loadingMsgs = true
   try {
@@ -2253,7 +2253,7 @@ async function switchPiLeaf(leafId: string) {
     tab.piMessageCount = page.messageCount
     tab.piStats = { user: page.userCount, assistant: page.assistantCount }
     persistViewTabs()
-    api.watchSession('pi', tab.session.path, page.messageCount).catch(() => {})
+    api.watchSession(tab.agent, tab.session.path, page.messageCount).catch(() => {})
   } catch (e) {
     notify(`Pi branch read failed: ${String(e)}`, true)
   } finally {
@@ -2268,7 +2268,7 @@ function loadOlderPiPage(tabUiId: number, limit = 120): Promise<void> {
   const pending = piPageLoads.get(tabUiId)
   if (pending) return pending
   const tab = viewTabs.value.find((item) => item.uiId === tabUiId)
-  if (!tab || tab.type !== 'session' || tab.agent !== 'pi' || !tab.session || !tab.piHasOlder || !tab.piOlderCursor) {
+  if (!tab || tab.type !== 'session' || !isPiFamily(tab.agent) || !tab.session || !tab.piHasOlder || !tab.piOlderCursor) {
     return Promise.resolve()
   }
 
@@ -2298,7 +2298,7 @@ function loadAllPiHistory(tabUiId: number): Promise<void> {
   if (pending) return pending
   const task = (async () => {
     const tab = viewTabs.value.find((item) => item.uiId === tabUiId)
-    if (!tab || tab.type !== 'session' || tab.agent !== 'pi' || !tab.session) return
+    if (!tab || tab.type !== 'session' || !isPiFamily(tab.agent) || !tab.session) return
     const inFlightPage = piPageLoads.get(tabUiId)
     if (inFlightPage) await inFlightPage
     if (!tab.piHasOlder || !tab.piOlderCursor) return
@@ -2854,8 +2854,8 @@ async function batchExportSessions(kind: ExportKind) {
           : kind === 'json'
             ? exportJsonToDir
             : exportHtmlToDir
-      if (kind === 'json' && agent.value === 'pi') {
-        const raw = await api.sessionExportJson('pi', s.path)
+      if (kind === 'json' && isPiFamily(agent.value)) {
+        const raw = await api.sessionExportJson(agent.value, s.path)
         lastPath = await exportPiJsonToDir(s, raw, dir)
       } else {
         lastPath = await fn(s, msgs, agent.value, dir)
@@ -2917,7 +2917,7 @@ function getHiddenKeys(sessionPath: string): string[] {
 async function exportSession(kind: ExportKind) {
   if (!openSession.value) return
   const activeTab = activeViewTab.value
-  if (activeTab?.agent === 'pi' && activeTab.piHasOlder) {
+  if (activeTab && isPiFamily(activeTab.agent) && activeTab.piHasOlder) {
     try {
       await loadAllPiHistory(activeTab.uiId)
     } catch (error) {
@@ -2929,8 +2929,8 @@ async function exportSession(kind: ExportKind) {
   const a = chatAgent.value
   try {
     const hiddenKeys = kind === 'html' ? getHiddenKeys(s.path) : undefined
-    const path = kind === 'json' && a === 'pi'
-      ? await exportPiJson(s, await api.sessionExportJson('pi', s.path, activeViewTab.value?.piLeafId),)
+    const path = kind === 'json' && isPiFamily(a)
+      ? await exportPiJson(s, await api.sessionExportJson(a, s.path, activeViewTab.value?.piLeafId),)
       : await exportFn(kind)(s, chatMsgs.value, a, hiddenKeys)
     // 用户在 Save As 对话框点了取消时返回 null —— 静默放弃
     if (!path) return
@@ -3705,7 +3705,7 @@ async function resumeHere(s: SessionMeta, allowNonDefault = false) {
     return
   }
   const activeTab = activeViewTab.value
-  const piNonDefault = chatAgent.value === 'pi'
+  const piNonDefault = isPiFamily(chatAgent.value)
     && activeTab?.type === 'session'
     && activeTab.session?.path === s.path
     && !!activeTab.piLeafId
@@ -4684,7 +4684,7 @@ async function openDesktopPetSession(target: DesktopPetSessionTarget) {
     setActiveViewTab(existingView.uiId)
     try {
       await loadSessionTab(existingView, target.agent, target.path, existingView.piLeafId)
-      const knownCount = target.agent === 'pi' ? existingView.piMessageCount : existingView.msgs.length
+      const knownCount = isPiFamily(target.agent) ? existingView.piMessageCount : existingView.msgs.length
       await api.watchSession(target.agent, target.path, knownCount).catch(() => {})
       opened = true
     } catch (error) {
@@ -4704,7 +4704,7 @@ async function openDesktopPetSession(target: DesktopPetSessionTarget) {
     await nextTick()
     try {
       await loadSessionTab(tab, target.agent, target.path)
-      const knownCount = target.agent === 'pi' ? tab.piMessageCount : tab.msgs.length
+      const knownCount = isPiFamily(target.agent) ? tab.piMessageCount : tab.msgs.length
       await api.watchSession(target.agent, target.path, knownCount).catch(() => {})
       opened = true
       recordView({
@@ -4805,7 +4805,7 @@ async function onGlobalSearchOpen(hit: SearchHit) {
   await openChat(hit.session, hit.piLeafId)
   if (hit.matchedField === 'text' && typeof hit.matchMsgIndex === 'number') {
     const tab = activeViewTab.value
-    if (tab?.agent === 'pi' && tab.piHasOlder) {
+    if (tab && isPiFamily(tab.agent) && tab.piHasOlder) {
       try {
         await loadAllPiHistory(tab.uiId)
       } catch (error) {

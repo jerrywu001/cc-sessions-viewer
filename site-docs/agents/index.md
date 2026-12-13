@@ -16,6 +16,7 @@ Claude Code and Codex store JSONL under `~/.claude/projects/` and `~/.codex/sess
 | [Grok Build](/agents/grok-build) | `~/.grok/sessions/` | `<group>/<session-id>/updates.jsonl` |
 | [Kimi Code](/agents/kimi-code) | `~/.kimi-code/sessions/` | `<group>/<session-id>/agents/main/wire.jsonl` |
 | [Pi](/agents/pi) | `~/.pi/agent/sessions/` | `<project>/<timestamp>_<uuid>.jsonl` |
+| Oh My Pi | `~/.omp/agent/sessions/` | `<project>/<timestamp>_<uuid>.jsonl` (same JSONL shape as Pi) |
 | [Antigravity CLI](/agents/antigravity-cli) | `~/.gemini/antigravity-cli/brain/` | `<uuid>/.system_generated/logs/transcript*.jsonl` |
 | [opencode](/agents/opencode) | `~/.local/share/opencode/opencode.db` | SQLite: `session` → `message` → `part` |
 
@@ -30,10 +31,11 @@ Run from the original project directory with the corresponding CLI installed and
 | Grok Build | `grok --resume SESSION_ID` | No |
 | Kimi Code | `kimi --session SESSION_ID` | No |
 | Pi | `pi --session "/absolute/path/to/session.jsonl"` | No |
+| Oh My Pi | `omp --session "/absolute/path/to/session.jsonl"` | No |
 | Antigravity CLI | `agy --conversation CONVERSATION_ID` | No |
 | opencode | `opencode --session SESSION_ID` | No |
 
-All seven have history browsing/search, export and terminal resume in Sessions Viewer. Statistics depend on recorded usage: Antigravity CLI's supported transcript has no usage fields. See [resuming sessions](/features/resume) and [exporting sessions](/features/export-and-trash).
+Every listed agent has history browsing/search, export and terminal resume in Sessions Viewer. Statistics depend on recorded usage: Antigravity CLI's supported transcript has no usage fields. See [resuming sessions](/features/resume) and [exporting sessions](/features/export-and-trash).
 
 ## Where does the project identity come from?
 
@@ -44,6 +46,7 @@ All seven have history browsing/search, export and terminal resume in Sessions V
 | Grok Build | `summary.json` → `info.cwd`, with group-directory fallbacks |
 | Kimi Code | Session metadata / index; `state.json.cwd` identifies the working directory |
 | Pi | `cwd` in the first `session` record |
+| Oh My Pi | `cwd` in the `session` record (it follows a `title` line) |
 | Antigravity CLI | `history.jsonl` → `workspace` |
 | opencode | `project` table joined by `session.project_id` |
 
@@ -54,6 +57,7 @@ All seven have history browsing/search, export and terminal resume in Sessions V
 | Grok Build | `GROK_HOME` (default `~/.grok`) |
 | Kimi Code | `KIMI_CODE_HOME` (default `~/.kimi-code`) |
 | Pi | `PI_CODING_AGENT_SESSION_DIR`, then `settings.json.sessionDir`, then `<PI_CODING_AGENT_DIR>/sessions` |
+| Oh My Pi | `OMP_CODING_AGENT_SESSION_DIR`, then `settings.json.sessionDir`, then `<OMP_CODING_AGENT_DIR>/sessions` |
 | opencode | `XDG_DATA_HOME` (default `~/.local/share`) |
 
 The current Claude Code, Codex and Antigravity adapters read fixed locations under the home directory. This is a **viewer limitation**, not a claim that those CLIs cannot use other roots. Environment variables in your shell may not reach a desktop app launched from Finder or a shortcut. Follow the [missing-session checklist](/guide/troubleshooting) before moving files.
