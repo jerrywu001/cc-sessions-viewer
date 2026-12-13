@@ -11,7 +11,7 @@ export const diagnosing = ref<Record<string, boolean>>({})
 export const diagnosisResults = ref<Record<string, CliDiagnosisResult | null>>({})
 export const upgradeMsg = ref<Record<string, { ok: boolean; text: string }>>({})
 
-const cliOrder = ['claude', 'codex', 'agy', 'opencode', 'grok', 'kimi', 'pi']
+const cliOrder = ['claude', 'codex', 'agy', 'opencode', 'grok', 'kimi', 'pi', 'omp']
 let refreshGeneration = 0
 
 export const upgradableCount = computed(() =>

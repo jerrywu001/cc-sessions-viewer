@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_META, agentLabel, agentSupports, sessionCanDelete, sessionCanManageFile, sessionHistoryOnly } from '../src/agentMeta'
+import { AGENT_META, agentLabel, agentSupports, isPiFamily, sessionCanDelete, sessionCanManageFile, sessionHistoryOnly } from '../src/agentMeta'
 
 describe('agent metadata', () => {
+  it('treats oh-my-pi as a pi-family agent with the same capabilities', () => {
+    expect(isPiFamily('pi')).toBe(true)
+    expect(isPiFamily('omp')).toBe(true)
+    expect(isPiFamily('claude')).toBe(false)
+    expect(AGENT_META.omp.capabilities).toEqual(AGENT_META.pi.capabilities)
+    expect(agentLabel('omp')).toBe('OMP')
+    expect(AGENT_META.omp.cliName).toBe('omp')
+  })
+
   it('distinguishes readable projected Codex history from natively resumable rollouts', () => {
     expect(sessionHistoryOnly('codex', 'codex://original-id')).toBe(true)
     expect(sessionHistoryOnly('codex', '/sessions/rollout-id.jsonl.zst')).toBe(false)

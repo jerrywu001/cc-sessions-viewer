@@ -180,7 +180,7 @@ mod project_path_tests {
 /// opencode / agy 按 git 仓库归属会话，worktree 里起的会话会被 CLI 塞回主仓库，展示 worktree
 /// 反而误导，故对它们整体隐藏 worktree。这里不接管 Grok 自己的 worktree registry。
 fn agent_supports_worktrees(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex" | "grok" | "kimicode" | "pi")
+    matches!(agent, "claude" | "codex" | "grok" | "kimicode" | "pi" | "omp")
 }
 
 /// 把磁盘上 `<项目根>/.claude/worktrees/*` 里的 worktree 注入项目列表 —— agent 无关，
@@ -646,6 +646,7 @@ mod codex_runtime_tests {
         assert!(agent_supports_worktrees("grok"));
         assert!(agent_supports_worktrees("kimicode"));
         assert!(agent_supports_worktrees("pi"));
+        assert!(agent_supports_worktrees("omp"));
         assert!(!agent_supports_worktrees("agy"));
         assert!(!agent_supports_worktrees("opencode"));
     }
@@ -940,8 +941,8 @@ fn pty_spawn(
     }
     let source = agents::source(&agent)?;
     source.validate_resume(&session_id, &path)?;
-    if agent == "pi" {
-        agents::pi::validate_terminal_cwd(Path::new(&path), Path::new(&cwd))?;
+    if let Some(flavour) = crate::agents::pi::flavour_of(&agent) {
+        crate::agents::pi::validate_terminal_cwd(Path::new(&path), Path::new(&cwd), flavour)?;
     }
     let command = source
         .resume_command(&session_id, &path)
@@ -1324,8 +1325,8 @@ fn resume_session(
     }
     let source = agents::source(&agent)?;
     source.validate_resume(&session_id, &path)?;
-    if agent == "pi" {
-        agents::pi::validate_terminal_cwd(Path::new(&path), Path::new(&cwd))?;
+    if let Some(flavour) = crate::agents::pi::flavour_of(&agent) {
+        crate::agents::pi::validate_terminal_cwd(Path::new(&path), Path::new(&cwd), flavour)?;
     }
     let command = source
         .resume_command(&session_id, &path)

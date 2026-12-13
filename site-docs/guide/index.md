@@ -8,7 +8,7 @@ description: Sessions Viewer turns the local transcripts of Claude Code, Codex a
 Sessions Viewer reads the transcripts that coding agent CLIs leave on your disk and shows them as one workspace. Open a project, see exactly what happened in a session, then continue the work from the same place. You never have to hunt through JSONL files by hand.
 
 > [!TIP]
-> **Tool management** is the newest part of the app: skills, MCP servers, hooks and instruction files for all seven agents in one place. Find duplicate skills and broken links on your machine and repair them, inspect cached MCP context estimates and preview file edits. Review hook commands before testing them: a dry-run executes the script, it is not a sandbox. [Read the tool management guide](/tools/).
+> **Tool management** is the newest part of the app: skills, MCP servers, hooks and instruction files for all supported agents in one place. Find duplicate skills and broken links on your machine and repair them, inspect cached MCP context estimates and preview file edits. Review hook commands before testing them: a dry-run executes the script, it is not a sandbox. [Read the tool management guide](/tools/).
 
 ## Quick answers
 
@@ -48,4 +48,4 @@ One session or a batch can be [exported](/features/export-and-trash) as Markdown
 
 ## Supported agents
 
-Claude Code, Codex, Grok Build, Kimi Code, Pi, Antigravity CLI and opencode. In-app chat is available for Claude Code and Codex. All seven have history, search, export and terminal resume; usage coverage varies by format. The [agents reference](/agents/) explains where each one stores its sessions on disk.
+Claude Code, Codex, Grok Build, Kimi Code, Pi, Oh My Pi, Antigravity CLI and opencode. In-app chat is available for Claude Code and Codex. All of them have history, search, export and terminal resume; usage coverage varies by format. The [agents reference](/agents/) explains where each one stores its sessions on disk.

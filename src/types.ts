@@ -1,4 +1,4 @@
-export type Agent = 'claude' | 'codex' | 'agy' | 'opencode' | 'grok' | 'kimicode' | 'pi'
+export type Agent = 'claude' | 'codex' | 'agy' | 'opencode' | 'grok' | 'kimicode' | 'pi' | 'omp'
 
 export interface ProjectInfo {
   dirName: string
@@ -631,7 +631,7 @@ export interface TrayStats {
 // ---- CLI 环境检测 ----
 
 export interface CliVersionInfo {
-  cli: 'claude' | 'codex' | 'agy' | 'opencode' | 'grok' | 'kimi' | 'pi'
+  cli: 'claude' | 'codex' | 'agy' | 'opencode' | 'grok' | 'kimi' | 'pi' | 'omp'
   npmPackage: string
   currentVersion: string | null
   latestVersion: string | null
@@ -655,7 +655,7 @@ export interface CliInstallation {
 }
 
 export interface CliDiagnosisResult {
-  cli: 'claude' | 'codex' | 'agy' | 'opencode' | 'grok' | 'kimi' | 'pi'
+  cli: 'claude' | 'codex' | 'agy' | 'opencode' | 'grok' | 'kimi' | 'pi' | 'omp'
   binaryName: string
   installations: CliInstallation[]
   hasConflict: boolean
@@ -663,7 +663,7 @@ export interface CliDiagnosisResult {
 }
 
 export interface CliUpgradeResult {
-  cli: 'claude' | 'codex' | 'agy' | 'opencode' | 'grok' | 'kimi' | 'pi'
+  cli: 'claude' | 'codex' | 'agy' | 'opencode' | 'grok' | 'kimi' | 'pi' | 'omp'
   success: boolean
   newVersion: string | null
   error: string | null

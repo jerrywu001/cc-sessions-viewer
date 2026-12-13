@@ -152,7 +152,9 @@ struct Boundaries {
     month_ms: u64,
 }
 
-const TRAY_AGENT_NAMES: [&str; 6] = ["claude", "codex", "grok", "kimicode", "opencode", "pi"];
+const TRAY_AGENT_NAMES: [&str; 7] = [
+    "claude", "codex", "grok", "kimicode", "opencode", "pi", "omp",
+];
 static ENABLED_TRAY_AGENTS: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
 
 fn enabled_tray_agents() -> &'static RwLock<HashSet<String>> {
@@ -447,6 +449,9 @@ mod tests {
         assert!(!is_enabled("opencode"));
         // agy is not a tray-stat agent even if the frontend sends it.
         assert!(!is_enabled("agy"));
+
+        set_enabled_agents(&["omp".to_string()]);
+        assert!(is_enabled("omp"));
 
         // Restore the default for other tests and for in-process test runners.
         set_enabled_agents(

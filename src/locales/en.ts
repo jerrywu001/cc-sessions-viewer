@@ -1001,6 +1001,7 @@ export default {
   'stats.scope.agy': 'agy',
   'stats.scope.opencode': 'opencode',
   'stats.scope.pi': 'Pi',
+  'stats.scope.omp': 'Oh My Pi',
   'stats.range.label': 'Range',
   'stats.range.today': 'Today',
   'stats.range.days7': '7 days',

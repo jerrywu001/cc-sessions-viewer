@@ -86,6 +86,8 @@ export const CHAT_MODEL_MENU: Record<Agent, ModelMenuConfig> = {
   grok: { unavailable: [], primary: [], more: [], showFastMode: false },
   kimicode: { unavailable: [], primary: [], more: [], showFastMode: false },
   pi: { unavailable: [], primary: [], more: [], showFastMode: false },
+  // oh-my-pi 与 pi 共用同一个模型目录（同一份 fork 代码）。
+  omp: { unavailable: [], primary: [], more: [], showFastMode: false },
 }
 
 /** Claude 在 API-key / 第三方兼容端点下改走 alias，让本地 settings.json 模型映射接管。 */
@@ -203,6 +205,7 @@ export const CHAT_EFFORT_LEVELS: Record<Agent, string[]> = {
   grok: [],
   kimicode: [],
   pi: [],
+  omp: [],
 }
 
 /** Claude 多一档「ultracode」的模型（排在 max 之后）。 */

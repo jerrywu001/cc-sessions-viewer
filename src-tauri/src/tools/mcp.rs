@@ -722,7 +722,7 @@ pub fn tool_counts() -> BTreeMap<String, ToolCount> {
 }
 
 fn pi_tool_counts() -> Vec<(String, ToolCount)> {
-    let path = super::pi_agent_dir().join("mcp-cache.json");
+    let path = super::pi_agent_dir(&super::PI_FLAVOUR).join("mcp-cache.json");
     let Ok(raw) = fs::read_to_string(&path) else {
         return Vec::new();
     };

@@ -15,7 +15,7 @@ import { activeViewTabId, panes, focusPane, ensureLayout } from './panes'
 
 function normalizeStoredAgent(agent: unknown): Agent | null {
   if (agent === 'kimi') return 'kimicode'
-  return agent === 'claude' || agent === 'codex' || agent === 'agy' || agent === 'opencode' || agent === 'grok' || agent === 'kimicode' || agent === 'pi'
+  return agent === 'claude' || agent === 'codex' || agent === 'agy' || agent === 'opencode' || agent === 'grok' || agent === 'kimicode' || agent === 'pi' || agent === 'omp'
     ? agent
     : null
 }

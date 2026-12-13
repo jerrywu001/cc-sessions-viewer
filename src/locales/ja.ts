@@ -999,6 +999,7 @@ export default {
   'stats.scope.agy': 'agy',
   'stats.scope.opencode': 'opencode',
   'stats.scope.pi': 'Pi',
+  'stats.scope.omp': 'Oh My Pi',
   'stats.range.label': '期間',
   'stats.range.today': '今日',
   'stats.range.days7': '直近 7 日',

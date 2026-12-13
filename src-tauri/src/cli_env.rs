@@ -131,6 +131,22 @@ const CLI_SPECS: &[CliSpec] = &[
         // misleading "configuration available" health badge.
         health_check_command: None,
     },
+    CliSpec {
+        name: "omp",
+        binary: "omp",
+        // oh-my-pi 不发布到 npm（`@oh-my-pi/oh-my-pi` 在 registry 上 404），走自己的
+        // GitHub release 拉最新版本号；包名只用来生成升级命令。
+        npm_package: "@oh-my-pi/oh-my-pi",
+        brew_upgrade: None,
+        builtin_update: Some("omp update self"),
+        manifest_url: None,
+        latest_url: Some("https://api.github.com/repos/can1357/oh-my-pi/releases/latest"),
+        version_check_command: None,
+        // oh-my-pi 是 pi 的 fork，安装/自升级方式与 pi 同构（installer 包一层 npm）。
+        install_unix: Some("curl -fsSL https://pi.dev/install.sh | sh -s -- --omp"),
+        install_windows: Some("npm install -g --ignore-scripts @oh-my-pi/oh-my-pi"),
+        health_check_command: None,
+    },
 ];
 
 fn find_spec(cli_name: &str) -> Result<&'static CliSpec, String> {
@@ -1174,6 +1190,27 @@ mod tests {
         );
         assert_eq!(pi.builtin_update, Some("pi update self"));
         assert_eq!(pi.health_check_command, None);
+    }
+
+    #[test]
+    #[ignore = "hits the network"]
+    fn the_live_omp_release_endpoint_still_answers_with_a_bare_version() {
+        let spec = find_spec("omp").unwrap();
+        let url = spec.latest_url.expect("omp should have a release endpoint");
+        let got = fetch_plain_latest(url).expect("release endpoint should answer");
+        assert!(
+            got.split('.').count() == 3 && got.split('.').all(|p| p.parse::<u32>().is_ok()),
+            "期望形如 19.6.0 的三段版本号，实际拿到 {got:?}"
+        );
+    }
+
+    #[test]
+    fn omp_spec_forces_the_omp_update_command_off_pi() {
+        let omp = find_spec("omp").unwrap();
+        assert_eq!(omp.binary, "omp");
+        assert_eq!(omp.builtin_update, Some("omp update self"));
+        assert_eq!(omp.npm_package, "@oh-my-pi/oh-my-pi");
+        assert_ne!(omp.install_unix, find_spec("pi").unwrap().install_unix);
     }
 
     #[test]

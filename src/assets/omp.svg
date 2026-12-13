@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640">
+  <defs>
+    <linearGradient id="omp-glyph" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#BF4CE3"/>
+      <stop offset="1" stop-color="#7D8CF4"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#omp-glyph)" fill-rule="evenodd" d="
+    M138 138
+    H501
+    V241
+    H401
+    V561
+    H318
+    V241
+    H261
+    V461
+    H178
+    V241
+    H138
+    Z
+  "/>
+</svg>
