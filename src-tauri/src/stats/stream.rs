@@ -141,6 +141,20 @@ fn run_worker(
         if request_id != STATS_GEN.load(Ordering::SeqCst) {
             return Err("cancelled".into());
         }
+        if *agent_name == "codex" {
+            for session in agents::codex::stats_inventory_in(&agents::codex::stats_root())? {
+                if in_window(session.modified, lo_ms, None) {
+                    let dir = session.cwd.clone().unwrap_or_default();
+                    pending.push(Pending {
+                        agent_name,
+                        project_dir_name: dir.clone(),
+                        project_display: dir,
+                        session,
+                    });
+                }
+            }
+            continue;
+        }
         let src = match agents::source(agent_name) {
             Ok(s) => s,
             Err(_) => continue,
@@ -232,26 +246,24 @@ fn run_session_scope(
     let agent_name = it.next().ok_or_else(|| "missing agent".to_string())?;
     let path = it.next().ok_or_else(|| "missing path".to_string())?;
     let src = agents::source(agent_name)?;
-    // 反查 session meta —— 用 list_sessions 找到这个 path（昂贵但一次性）
-    // 更高效的做法是 read_turns + scan path 自身的 file_name，但需要先有 project；
-    // 这里追求实现简单。
-    let projects = src.list_projects(false, false).unwrap_or_default();
-    let mut meta: Option<crate::types::SessionMeta> = None;
-    let mut project_display = String::new();
-    let mut project_dir = String::new();
-    'outer: for p in projects {
-        if let Ok(page) = src.list_sessions(&p.dir_name, 0, usize::MAX, false, false) {
-            for s in page.sessions {
-                if s.path == path {
-                    project_display = p.display_path.clone();
-                    project_dir = p.dir_name.clone();
-                    meta = Some(s);
-                    break 'outer;
-                }
+    let (meta, project_dir, project_display) = if agent_name == "codex" {
+        let s = agents::codex::stats_session_in(&agents::codex::stats_root(), path)?;
+        let dir = s.cwd.clone().unwrap_or_default();
+        (s, dir.clone(), dir)
+    } else {
+        let mut found = None;
+        for p in src.list_projects(false, false).unwrap_or_default() {
+            let Ok(page) = src.list_sessions(&p.dir_name, 0, usize::MAX, false, false) else {
+                continue;
+            };
+            if let Some(s) = page.sessions.into_iter().find(|s| s.path == path) {
+                found = Some((s, p.dir_name, p.display_path));
+                break;
             }
         }
-    }
-    let meta = meta.ok_or_else(|| format!("session not found: {path}"))?;
+        found.ok_or_else(|| format!("session not found: {path}"))?
+    };
+    let path = meta.path.as_str();
     let scope_label = format!("session:{agent_name}");
 
     // 同伴文件 = Claude sub-agent JSONL（其它 agent 返回空）。把它们和 parent 一起
@@ -263,7 +275,11 @@ fn run_session_scope(
     let mut agg = Aggregator::new();
     emit_progress(app, request_id, 0, total_steps, &agg, &scope_label);
 
-    let turns = src.read_turns(path).unwrap_or_default();
+    let turns = if agent_name == "codex" {
+        src.read_turns(path)?
+    } else {
+        src.read_turns(path).unwrap_or_default()
+    };
     agg.feed_session(&SessionFeed {
         agent: agent_name,
         project_dir_name: &project_dir,

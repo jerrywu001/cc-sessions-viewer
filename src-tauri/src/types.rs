@@ -196,7 +196,7 @@ pub struct ProjectInfo {
     pub worktree_name: Option<String>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
     pub id: String,
